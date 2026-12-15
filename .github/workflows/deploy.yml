@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - main  # または master (プッシュを検知したいブランチ)
-
+    paths-ignore:
+      - '**.md'
+      - '手順書/**'
 jobs:
   restart-server:
     runs-on: ubuntu-latest
