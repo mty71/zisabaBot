@@ -6,13 +6,8 @@ from discord.ext import commands
 from discord.ui import Button
 from dotenv import load_dotenv
 
-# 💡 get_default_overwrites を追加
-from .utils import (
-    build_status_embed,
-    get_default_overwrites,
-    load_vc_data,
-    save_vc_data,
-)
+from .permissions import get_default_overwrites
+from .utils import build_status_embed, load_vc_data, save_vc_data
 from .views import PortalView, VcControlView
 
 load_dotenv()
@@ -141,7 +136,6 @@ class PrivateVC(commands.Cog):
             ch_id = int(channel_id_str)
             channel = self.bot.get_channel(ch_id)
             if channel:
-                # 再起動中に全員抜けて0人になっていた未保存VCは削除する
                 if (
                     isinstance(channel, discord.VoiceChannel)
                     and len(channel.members) == 0
@@ -203,8 +197,8 @@ class PrivateVC(commands.Cog):
                 )
                 return
 
-            # 💡 共通関数からデフォルトのパーミッションを取得（重複していた作成処理も1つに修正）
-            overwrites = get_default_overwrites(guild, member)
+            # "normal" / "locked" / "hidden" で初期状態を指定可能
+            overwrites = get_default_overwrites(guild, member, mode="normal")
 
             try:
                 channel = await guild.create_voice_channel(

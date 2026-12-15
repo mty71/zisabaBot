@@ -4,7 +4,13 @@ import discord
 from discord.ui import Button, Modal, Select, TextInput, UserSelect, View
 from dotenv import load_dotenv
 
-from .utils import build_status_embed, get_default_overwrites, save_vc_data
+from .permissions import (
+    get_default_overwrites,
+    get_invite_overwrite,
+    get_mod_overwrite,
+    get_owner_overwrite,
+)
+from .utils import build_status_embed, save_vc_data
 
 load_dotenv()
 logger = logging.getLogger("DiscordBot")
@@ -121,13 +127,8 @@ class CreateRoomModal(Modal):
                 ephemeral=True,
             )
 
-        # 共通関数からベース権限を取得し、ポータルの「通常 / 非表示」ボタンの選択を反映
-        overwrites = get_default_overwrites(guild, member)
-        overwrites[guild.default_role] = discord.PermissionOverwrite(
-            view_channel=not self.is_hidden,
-            connect=not self.is_hidden,
-        )
-
+        mode = "hidden" if self.is_hidden else "normal"
+        overwrites = get_default_overwrites(guild, member, mode=mode)
         prefix = "🔒 " if self.is_hidden else "🔊 "
 
         try:
@@ -364,7 +365,6 @@ class VcControlView(View):
     ):
         guild = interaction.guild
 
-        # 1. 基準となる仕切りロールの特定
         base_role = guild.get_role(BASE_ROLE_ID)
         if not base_role:
             base_role = discord.utils.get(
@@ -377,7 +377,6 @@ class VcControlView(View):
                 ephemeral=True,
             )
 
-        # 2. 仕切りロールより下位のロールのみを抽出 (位置番号が base_role.position より小さいロール)
         sub_roles = [
             r
             for r in guild.roles
@@ -390,7 +389,6 @@ class VcControlView(View):
                 ephemeral=True,
             )
 
-        # 3. 候補選択用ドロップダウンメニューの生成
         options = [
             discord.SelectOption(label=r.name, value=str(r.id))
             for r in sub_roles[:25]
@@ -416,7 +414,6 @@ class VcControlView(View):
 
             current_overwrite = self.channel.overwrites_for(target_role)
 
-            # 既に招待済みの場合は権限を削除（招待解除）
             if (
                 current_overwrite.view_channel is True
                 or current_overwrite.connect is True
@@ -431,11 +428,10 @@ class VcControlView(View):
                     return await select_interaction.followup.send(
                         "❌ 招待解除処理中にエラーが発生しました。", ephemeral=True
                     )
-            # 未招待の場合は権限を付与＆そのロールのメンバーにDM送信
             else:
                 try:
                     await self.channel.set_permissions(
-                        target_role, view_channel=True, connect=True
+                        target_role, overwrite=get_invite_overwrite()
                     )
 
                     vc_link = f"https://discord.com/channels/{guild.id}/{self.channel.id}"
@@ -526,12 +522,7 @@ class VcControlView(View):
             else:
                 moderators.append(target.id)
                 await self.channel.set_permissions(
-                    target,
-                    view_channel=True,
-                    connect=True,
-                    mute_members=True,
-                    deafen_members=True,
-                    move_members=True,
+                    target, overwrite=get_mod_overwrite()
                 )
                 msg = f"🛡️ {target.mention} をモデレーターに追加しました。"
 
@@ -589,13 +580,7 @@ class VcControlView(View):
                 await self.channel.set_permissions(old_owner, overwrite=None)
 
             await self.channel.set_permissions(
-                new_owner,
-                view_channel=True,
-                connect=True,
-                manage_channels=True,
-                mute_members=True,
-                deafen_members=True,
-                move_members=True,
+                new_owner, overwrite=get_owner_overwrite()
             )
 
             channel_data["owner_id"] = new_owner.id
