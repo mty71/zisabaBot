@@ -4,7 +4,7 @@ import discord
 from discord.ui import Button, Modal, Select, TextInput, UserSelect, View
 from dotenv import load_dotenv
 
-from .utils import build_status_embed, save_vc_data
+from .utils import build_status_embed, get_default_overwrites, save_vc_data
 
 load_dotenv()
 logger = logging.getLogger("DiscordBot")
@@ -121,19 +121,12 @@ class CreateRoomModal(Modal):
                 ephemeral=True,
             )
 
-        overwrites = {
-            guild.default_role: discord.PermissionOverwrite(
-                view_channel=False, connect=False
-            ),
-            member: discord.PermissionOverwrite(
-                view_channel=True,
-                connect=True,
-                manage_channels=True,
-                mute_members=True,
-                deafen_members=True,
-                move_members=True,
-            )
-        }
+        # 共通関数からベース権限を取得し、ポータルの「通常 / 非表示」ボタンの選択を反映
+        overwrites = get_default_overwrites(guild, member)
+        overwrites[guild.default_role] = discord.PermissionOverwrite(
+            view_channel=not self.is_hidden,
+            connect=not self.is_hidden,
+        )
 
         prefix = "🔒 " if self.is_hidden else "🔊 "
 
@@ -374,7 +367,9 @@ class VcControlView(View):
         # 1. 基準となる仕切りロールの特定
         base_role = guild.get_role(BASE_ROLE_ID)
         if not base_role:
-            base_role = discord.utils.get(guild.roles, name="---この以下自動ロール---")
+            base_role = discord.utils.get(
+                guild.roles, name="---この以下自動ロール---"
+            )
 
         if not base_role:
             return await interaction.response.send_message(
@@ -384,7 +379,8 @@ class VcControlView(View):
 
         # 2. 仕切りロールより下位のロールのみを抽出 (位置番号が base_role.position より小さいロール)
         sub_roles = [
-            r for r in guild.roles
+            r
+            for r in guild.roles
             if r.position < base_role.position and r != guild.default_role
         ]
 
@@ -397,7 +393,7 @@ class VcControlView(View):
         # 3. 候補選択用ドロップダウンメニューの生成
         options = [
             discord.SelectOption(label=r.name, value=str(r.id))
-            for r in sub_roles[:25] # Discordの仕様上最大25件
+            for r in sub_roles[:25]
         ]
 
         select_view = View()
@@ -420,17 +416,22 @@ class VcControlView(View):
 
             current_overwrite = self.channel.overwrites_for(target_role)
 
-            # 💡 既に招待済みの場合は権限を削除（招待解除）
-            if current_overwrite.view_channel is True or current_overwrite.connect is True:
+            # 既に招待済みの場合は権限を削除（招待解除）
+            if (
+                current_overwrite.view_channel is True
+                or current_overwrite.connect is True
+            ):
                 try:
-                    await self.channel.set_permissions(target_role, overwrite=None)
+                    await self.channel.set_permissions(
+                        target_role, overwrite=None
+                    )
                     result_msg = f"🗑️ ロール **{target_role.name}** の招待権限を解除しました。"
                 except Exception as e:
                     logger.error(f"❌ 招待解除処理エラー: {e}", exc_info=True)
                     return await select_interaction.followup.send(
                         "❌ 招待解除処理中にエラーが発生しました。", ephemeral=True
                     )
-            # 💡 未招待の場合は権限を付与＆そのロールのメンバーにDM送信
+            # 未招待の場合は権限を付与＆そのロールのメンバーにDM送信
             else:
                 try:
                     await self.channel.set_permissions(
@@ -484,7 +485,9 @@ class VcControlView(View):
     async def send_vc_dm(
         self, interaction: discord.Interaction, button: Button
     ):
-        await interaction.response.send_modal(SendVcDmModal(channel=self.channel))
+        await interaction.response.send_modal(
+            SendVcDmModal(channel=self.channel)
+        )
 
     @discord.ui.button(
         label="🛡️ モデレーター設定", style=discord.ButtonStyle.primary, row=2
@@ -611,7 +614,7 @@ class VcControlView(View):
             await select_interaction.followup.send(msg, ephemeral=True)
 
         user_select.callback = callback
-        select_view.add_item(select_view)
+        select_view.add_item(user_select)
         await interaction.response.send_message(
             "新しいオーナーを選択してください:", view=select_view, ephemeral=True
         )

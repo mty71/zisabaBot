@@ -3,7 +3,8 @@ import os
 import discord
 
 DATA_PATH = "./data/vc_data.json"
-
+DEFAULT_VIEW_CHANNEL = False  # Trueにすると最初から表示
+DEFAULT_CONNECT = False       # Trueにすると最初から鍵なし（参加可）
 
 def load_vc_data():
     if not os.path.exists(DATA_PATH):
@@ -81,3 +82,41 @@ def build_status_embed(
         text="※メンバーのキックや移動は、Discordの右クリック/長押しメニューから行えます。"
     )
     return embed
+
+def get_default_overwrites(
+    guild: discord.Guild, owner: discord.Member
+) -> dict[discord.Role | discord.Member, discord.PermissionOverwrite]:
+    """新規VC作成時の初期パーミッションを一括生成する"""
+    return {
+        guild.default_role: discord.PermissionOverwrite(
+            view_channel=DEFAULT_VIEW_CHANNEL,
+            connect=DEFAULT_CONNECT,
+        ),
+        owner: discord.PermissionOverwrite(
+            view_channel=True,
+            connect=True,
+            manage_channels=True,
+            mute_members=True,
+            deafen_members=True,
+            move_members=True,
+        ),
+    }
+
+
+def get_mod_overwrite() -> discord.PermissionOverwrite:
+    """モデレーター用のパーミッション"""
+    return discord.PermissionOverwrite(
+        view_channel=True,
+        connect=True,
+        mute_members=True,
+        deafen_members=True,
+        move_members=True,
+    )
+
+
+def get_invite_overwrite() -> discord.PermissionOverwrite:
+    """招待メンバー・ロール用のパーミッション"""
+    return discord.PermissionOverwrite(
+        view_channel=True,
+        connect=True,
+    )

@@ -6,7 +6,13 @@ from discord.ext import commands
 from discord.ui import Button
 from dotenv import load_dotenv
 
-from .utils import build_status_embed, load_vc_data, save_vc_data
+# 💡 get_default_overwrites を追加
+from .utils import (
+    build_status_embed,
+    get_default_overwrites,
+    load_vc_data,
+    save_vc_data,
+)
 from .views import PortalView, VcControlView
 
 load_dotenv()
@@ -135,6 +141,24 @@ class PrivateVC(commands.Cog):
             ch_id = int(channel_id_str)
             channel = self.bot.get_channel(ch_id)
             if channel:
+                # 再起動中に全員抜けて0人になっていた未保存VCは削除する
+                if (
+                    isinstance(channel, discord.VoiceChannel)
+                    and len(channel.members) == 0
+                    and not data.get("is_saved", False)
+                ):
+                    del self.vc_data[channel_id_str]
+                    try:
+                        await channel.delete(
+                            reason="再起動時に空だった未保存VCを削除"
+                        )
+                        logger.info(
+                            f"🗑️ [再起動クリーンアップ] 空の未保存VC {channel.name} を削除しました。"
+                        )
+                    except Exception as e:
+                        logger.error(f"❌ [VC削除失敗]: {e}")
+                    continue
+
                 view = VcControlView(
                     voice_channel=channel,
                     owner_id=data["owner_id"],
@@ -179,21 +203,8 @@ class PrivateVC(commands.Cog):
                 )
                 return
 
-            # 作成者本人および default_role (@everyone) の設定
-            overwrites = {
-                member: discord.PermissionOverwrite(
-                    view_channel=True,
-                    connect=True,
-                    manage_channels=True,
-                    mute_members=True,
-                    deafen_members=True,
-                    move_members=True,
-                ),
-                guild.default_role: discord.PermissionOverwrite(
-                    view_channel=False,
-                    connect=False
-                )
-            }
+            # 💡 共通関数からデフォルトのパーミッションを取得（重複していた作成処理も1つに修正）
+            overwrites = get_default_overwrites(guild, member)
 
             try:
                 channel = await guild.create_voice_channel(
