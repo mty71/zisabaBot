@@ -1,8 +1,11 @@
 import logging
 import os
 import discord
+import asyncio
 from discord.ui import Button, Modal, Select, TextInput, UserSelect, View
 from dotenv import load_dotenv
+
+
 
 from .permissions import (
     get_default_overwrites,
@@ -288,7 +291,7 @@ class VcControlView(View):
             except discord.HTTPException as e:
                 logger.warning(f"⚠️ チャンネル名（絵文字）変更制限またはエラー: {e}")
 
-    async def update_panel(
+async def update_panel(
         self, interaction: discord.Interaction, response_message: str
     ):
         ch_id = str(self.channel.id)
@@ -311,13 +314,11 @@ class VcControlView(View):
         )
         try:
             await interaction.message.edit(embed=embed, view=self)
-            await interaction.response.send_message(
-                response_message, ephemeral=True
-            )
         except discord.NotFound:
-            await interaction.response.send_message(
-                response_message, ephemeral=True
-            )
+            pass
+
+        # defer済みなので followup.send を使う
+        await interaction.followup.send(response_message, ephemeral=True)
 
     @discord.ui.button(
         label="💾 部屋を保存/解除", style=discord.ButtonStyle.secondary, row=0
@@ -325,6 +326,7 @@ class VcControlView(View):
     async def toggle_saved(
         self, interaction: discord.Interaction, button: Button
     ):
+        await interaction.response.defer(ephemeral=True)
         ch_id = str(self.channel.id)
         channel_data = self.cog.vc_data.get(ch_id, {})
         new_saved = not channel_data.get("is_saved", False)
@@ -345,6 +347,7 @@ class VcControlView(View):
     async def toggle_lock(
         self, interaction: discord.Interaction, button: Button
     ):
+        await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         overwrite = self.channel.overwrites_for(guild.default_role)
         is_locked = overwrite.connect is False
@@ -353,7 +356,9 @@ class VcControlView(View):
         await self.channel.set_permissions(
             guild.default_role, overwrite=overwrite
         )
-        await self.update_channel_emoji()
+
+        # レート制限で応答が止まらないようバックグラウンドで絵文字を変更
+        asyncio.create_task(self.update_channel_emoji())
 
         msg = (
             "🔓 **部屋を公開に変更しました**"
@@ -368,6 +373,7 @@ class VcControlView(View):
     async def toggle_visibility(
         self, interaction: discord.Interaction, button: Button
     ):
+        await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         overwrite = self.channel.overwrites_for(guild.default_role)
         is_hidden = overwrite.view_channel is False
@@ -376,7 +382,9 @@ class VcControlView(View):
         await self.channel.set_permissions(
             guild.default_role, overwrite=overwrite
         )
-        await self.update_channel_emoji()
+
+        # レート制限で応答が止まらないようバックグラウンドで絵文字を変更
+        asyncio.create_task(self.update_channel_emoji())
 
         msg = (
             "👁️ **部屋を通常表示に変更しました**"
