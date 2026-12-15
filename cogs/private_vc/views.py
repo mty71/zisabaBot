@@ -291,9 +291,9 @@ class VcControlView(View):
             except discord.HTTPException as e:
                 logger.warning(f"⚠️ チャンネル名（絵文字）変更制限またはエラー: {e}")
 
-async def update_panel(
-        self, interaction: discord.Interaction, response_message: str
-    ):
+    async def update_panel(
+            self, interaction: discord.Interaction, response_message: str
+        ):
         ch_id = str(self.channel.id)
         channel_data = self.cog.vc_data.get(ch_id, {})
 
