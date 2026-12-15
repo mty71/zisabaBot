@@ -261,6 +261,33 @@ class VcControlView(View):
             return False
         return True
 
+    def get_current_emoji(self) -> str:
+        """現在の鍵・表示状態に応じた絵文字（🔒 または 🔊）を返す"""
+        overwrite = self.channel.overwrites_for(self.channel.guild.default_role)
+        is_locked = overwrite.connect is False
+        is_hidden = overwrite.view_channel is False
+        return "🔒" if (is_locked or is_hidden) else "🔊"
+
+    async def update_channel_emoji(self):
+        """現在の鍵・表示状態に合わせてチャンネル名先頭の絵文字を更新する"""
+        target_emoji = self.get_current_emoji()
+        current_name = self.channel.name
+
+        if current_name.startswith(("🔊 ", "🔒 ")):
+            base_name = current_name[2:]
+            new_name = f"{target_emoji} {base_name}"
+        elif current_name.startswith(("🔊", "🔒")):
+            base_name = current_name[1:].lstrip()
+            new_name = f"{target_emoji} {base_name}"
+        else:
+            new_name = f"{target_emoji} {current_name}"
+
+        if new_name != current_name:
+            try:
+                await self.channel.edit(name=new_name)
+            except discord.HTTPException as e:
+                logger.warning(f"⚠️ チャンネル名（絵文字）変更制限またはエラー: {e}")
+
     async def update_panel(
         self, interaction: discord.Interaction, response_message: str
     ):
@@ -326,6 +353,7 @@ class VcControlView(View):
         await self.channel.set_permissions(
             guild.default_role, overwrite=overwrite
         )
+        await self.update_channel_emoji()
 
         msg = (
             "🔓 **部屋を公開に変更しました**"
@@ -348,6 +376,7 @@ class VcControlView(View):
         await self.channel.set_permissions(
             guild.default_role, overwrite=overwrite
         )
+        await self.update_channel_emoji()
 
         msg = (
             "👁️ **部屋を通常表示に変更しました**"
@@ -588,9 +617,10 @@ class VcControlView(View):
             save_vc_data(self.cog.vc_data)
             self.owner_id = new_owner.id
 
+            emoji = self.get_current_emoji()
             try:
                 await self.channel.edit(
-                    name=f"🔒 {new_owner.display_name}の部屋"
+                    name=f"{emoji} {new_owner.display_name}の部屋"
                 )
             except Exception:
                 pass
