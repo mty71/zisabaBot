@@ -393,7 +393,7 @@ class VcControlView(View):
         )
         await self.update_panel(interaction, msg)
 
-    # ➕ 招待 / 解除 ボタン (仕切りロール以下のロールのみ選択肢に抽出)
+# ➕ 招待 / 解除 ボタン (ロール・ユーザー両対応)
     @discord.ui.button(
         label="➕ 招待 / 解除", style=discord.ButtonStyle.primary, row=1
     )
@@ -401,55 +401,132 @@ class VcControlView(View):
         self, interaction: discord.Interaction, button: Button
     ):
         guild = interaction.guild
+        select_view = View(timeout=60)
 
+        # --- 1. ロール選択メニュー（仕切りロール以下のロールのみ） ---
         base_role = guild.get_role(BASE_ROLE_ID)
         if not base_role:
             base_role = discord.utils.get(
                 guild.roles, name="---この以下自動ロール---"
             )
 
-        if not base_role:
-            return await interaction.response.send_message(
-                "❌ 基準となる仕切りロール（---この以下自動ロール---）が見つかりません。",
-                ephemeral=True,
+        sub_roles = []
+        if base_role:
+            sub_roles = [
+                r
+                for r in guild.roles
+                if r.position < base_role.position and r != guild.default_role
+            ]
+
+        if sub_roles:
+            role_options = [
+                discord.SelectOption(label=r.name, value=str(r.id))
+                for r in sub_roles[:25]
+            ]
+            role_select = Select(
+                placeholder="【ロール】招待または解除するロールを選択",
+                options=role_options,
+                min_values=1,
+                max_values=1,
+                row=0,
             )
 
-        sub_roles = [
-            r
-            for r in guild.roles
-            if r.position < base_role.position and r != guild.default_role
-        ]
+            async def role_callback(select_interaction: discord.Interaction):
+                await select_interaction.response.defer(ephemeral=True)
+                target_role_id = int(role_select.values[0])
+                target_role = guild.get_role(target_role_id)
 
-        if not sub_roles:
-            return await interaction.response.send_message(
-                "❌ 招待候補となるロールがありません。仕切りロールの下にロールを作成してください。",
-                ephemeral=True,
-            )
+                if not target_role:
+                    return await select_interaction.followup.send(
+                        "❌ 選択されたロールが見つかりません。", ephemeral=True
+                    )
 
-        options = [
-            discord.SelectOption(label=r.name, value=str(r.id))
-            for r in sub_roles[:25]
-        ]
+                current_overwrite = self.channel.overwrites_for(target_role)
 
-        select_view = View()
-        role_select = Select(
-            placeholder="招待または解除したいロールを選択してください",
-            options=options,
-            min_values=1,
-            max_values=1,
-        )
+                if (
+                    current_overwrite.view_channel is True
+                    or current_overwrite.connect is True
+                ):
+                    try:
+                        await self.channel.set_permissions(
+                            target_role, overwrite=None
+                        )
+                        result_msg = f"🗑️ ロール **{target_role.name}** の招待権限を解除しました。"
+                    except Exception as e:
+                        logger.error(f"❌ 招待解除処理エラー: {e}", exc_info=True)
+                        return await select_interaction.followup.send(
+                            "❌ 招待解除処理中にエラーが発生しました。", ephemeral=True
+                        )
+                else:
+                    try:
+                        await self.channel.set_permissions(
+                            target_role, overwrite=get_invite_overwrite()
+                        )
 
-        async def callback(select_interaction: discord.Interaction):
-            await select_interaction.response.defer(ephemeral=True)
-            target_role_id = int(role_select.values[0])
-            target_role = guild.get_role(target_role_id)
+                        vc_link = f"https://discord.com/channels/{guild.id}/{self.channel.id}"
+                        dm_content = (
+                            f"{interaction.user.display_name} さんから {guild.name} の一時VCへ招待されました。\n"
+                            f"VC: #{self.channel.name}\n"
+                            f"参加リンク: {vc_link}"
+                        )
 
-            if not target_role:
-                return await select_interaction.followup.send(
-                    "❌ 選択されたロールが見つかりません。", ephemeral=True
+                        success_count = 0
+                        failed_count = 0
+                        members = [m for m in target_role.members if not m.bot]
+
+                        for m in members:
+                            try:
+                                await m.send(dm_content)
+                                success_count += 1
+                            except discord.Forbidden:
+                                failed_count += 1
+
+                        result_msg = (
+                            f"✅ ロール **{target_role.name}** に招待権限を付与し、所属メンバーへDM通知を送りました！\n"
+                            f"📨 DM送信結果: 成功 **{success_count}** 件 / 失敗（受信拒否など） **{failed_count}** 件"
+                        )
+                    except Exception as e:
+                        logger.error(f"❌ 招待処理エラー: {e}", exc_info=True)
+                        return await select_interaction.followup.send(
+                            "❌ 招待処理中にエラーが発生しました。", ephemeral=True
+                        )
+
+                await select_interaction.followup.send(
+                    result_msg, ephemeral=True
                 )
 
-            current_overwrite = self.channel.overwrites_for(target_role)
+            role_select.callback = role_callback
+            select_view.add_item(role_select)
+
+        # --- 2. ユーザー選択メニュー（個人単位） ---
+        user_select = UserSelect(
+            placeholder="【ユーザー】招待または解除するユーザーを選択",
+            min_values=1,
+            max_values=1,
+            row=1,
+        )
+
+        async def user_callback(select_interaction: discord.Interaction):
+            await select_interaction.response.defer(ephemeral=True)
+            target_user = user_select.values[0]
+
+            if target_user.bot:
+                return await select_interaction.followup.send(
+                    "❌ Botは招待対象にできません。", ephemeral=True
+                )
+
+            ch_id = str(self.channel.id)
+            channel_data = self.cog.vc_data.get(ch_id, {})
+            owner_id = channel_data.get("owner_id", self.owner_id)
+            moderators = set(channel_data.get("moderators", []))
+
+            if target_user.id == owner_id or target_user.id in moderators:
+                return await select_interaction.followup.send(
+                    f"❌ {target_user.mention} はオーナーまたはモデレーターのため変更できません。",
+                    ephemeral=True,
+                )
+
+            current_overwrite = self.channel.overwrites_for(target_user)
 
             if (
                 current_overwrite.view_channel is True
@@ -457,18 +534,18 @@ class VcControlView(View):
             ):
                 try:
                     await self.channel.set_permissions(
-                        target_role, overwrite=None
+                        target_user, overwrite=None
                     )
-                    result_msg = f"🗑️ ロール **{target_role.name}** の招待権限を解除しました。"
+                    result_msg = f"🗑️ {target_user.mention} の招待権限を解除しました。"
                 except Exception as e:
-                    logger.error(f"❌ 招待解除処理エラー: {e}", exc_info=True)
+                    logger.error(f"❌ ユーザー招待解除エラー: {e}", exc_info=True)
                     return await select_interaction.followup.send(
                         "❌ 招待解除処理中にエラーが発生しました。", ephemeral=True
                     )
             else:
                 try:
                     await self.channel.set_permissions(
-                        target_role, overwrite=get_invite_overwrite()
+                        target_user, overwrite=get_invite_overwrite()
                     )
 
                     vc_link = f"https://discord.com/channels/{guild.id}/{self.channel.id}"
@@ -478,23 +555,18 @@ class VcControlView(View):
                         f"参加リンク: {vc_link}"
                     )
 
-                    success_count = 0
-                    failed_count = 0
-                    members = [m for m in target_role.members if not m.bot]
-
-                    for m in members:
-                        try:
-                            await m.send(dm_content)
-                            success_count += 1
-                        except discord.Forbidden:
-                            failed_count += 1
+                    dm_status = "✅ DM通知を送信しました"
+                    try:
+                        await target_user.send(dm_content)
+                    except discord.Forbidden:
+                        dm_status = "⚠️ DM受信拒否設定のためDMは送信できませんでした"
 
                     result_msg = (
-                        f"✅ ロール **{target_role.name}** に招待権限を付与し、所属メンバーへDM通知を送りました！\n"
-                        f"📨 DM送信結果: 成功 **{success_count}** 件 / 失敗（受信拒否など） **{failed_count}** 件"
+                        f"✅ {target_user.mention} に招待権限を付与しました！\n"
+                        f"{dm_status}"
                     )
                 except Exception as e:
-                    logger.error(f"❌ 招待処理エラー: {e}", exc_info=True)
+                    logger.error(f"❌ ユーザー招待エラー: {e}", exc_info=True)
                     return await select_interaction.followup.send(
                         "❌ 招待処理中にエラーが発生しました。", ephemeral=True
                     )
@@ -503,10 +575,11 @@ class VcControlView(View):
                 result_msg, ephemeral=True
             )
 
-        role_select.callback = callback
-        select_view.add_item(role_select)
+        user_select.callback = user_callback
+        select_view.add_item(user_select)
+
         await interaction.response.send_message(
-            "対象ロールを選択してください（招待済みなら解除、未招待なら追加されます）:",
+            "招待または解除したい **ロール** または **ユーザー** を選択してください（招待済みなら解除、未招待なら追加されます）:",
             view=select_view,
             ephemeral=True,
         )
